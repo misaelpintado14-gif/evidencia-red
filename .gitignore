@@ -5,4 +5,6 @@ __pycache__/
 _inspector_log.txt
 _temp_check.txt
 _tenda_status.json
+cuidado_red.log
+_win_tune_result.txt
 *.pyc

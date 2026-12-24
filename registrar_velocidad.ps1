@@ -48,6 +48,76 @@ function Average-Latency($target, [int]$count = 5) {
     } catch { return -1 }
 }
 
+# ============================================================================
+# AUTOCUIDADO: si la medicion cae, no se queda mirando - lo soluciona.
+# Acciones seguras, por nivel (de menor a mayor intensidad):
+#   1) bajada baja  -> refresca la cache de DNS (suele ser la lentitud)
+#   2) bajada en 0  -> ademas renueva el lease de IP del adaptador WAN
+# Se registra cada accion en cuidado_red.log para dejar evidencia.
+# ============================================================================
+function Invoke-AutoCare([double]$down) {
+    $careLog = Join-Path $logDir "cuidado_red.log"
+    function Write-Care($msg) {
+        $line = ("[" + (Get-Date -Format "yyyy-MM-dd HH:mm:ss") + "] " + $msg)
+        Add-Content $careLog $line -Encoding utf8
+        Write-Host "  [autocuidado] $msg"
+    }
+    if ($down -le 0) {
+        # sin medicion: renovar el lease del adaptador WAN (el que tiene la ruta por defecto).
+        # Funciona igual si va por WiFi o por Ethernet.
+        $wan = (Get-NetRoute -DestinationPrefix "0.0.0.0/0" -ErrorAction SilentlyContinue |
+                Where-Object { $_.NextHop -eq "0.0.0.0" } |
+                Select-Object -First 1)
+        $wanName = $null
+        if ($wan) {
+            $wanName = (Get-NetAdapter -IfIndex $wan.InterfaceIndex -ErrorAction SilentlyContinue).Name
+        }
+        if ($wanName) {
+            try {
+                ipconfig /release $wanName *> $null
+                Start-Sleep 2
+                ipconfig /renew  $wanName *> $null
+                Write-Care "bajada=0: lease de IP renovado en '$wanName'."
+            } catch { Write-Care "no se pudo renovar IP: $($_.Exception.Message)" }
+        } else {
+            Write-Care "bajada=0: no se encontro adaptador WAN para renovar."
+        }
+    }
+    elseif ($down -lt 12) {
+        # caida parcial: solo refresca DNS (no toca la conexion)
+        try {
+            ipconfig /flushdns *> $null
+            Write-Care "bajada baja ($down Mbps): cache de DNS refrescada."
+        } catch { Write-Care "no se pudo refrescar DNS: $($_.Exception.Message)" }
+    }
+}
+
+# ============================================================================
+# PUBLICACION AUTOMATICA -> GitHub Pages (el sitio se actualiza solo)
+# Sube el panel + la evidencia; si git no esta o la conexion cae, la corrida
+# no falla por eso: la evidencia queda guardada local y se sube en la proxima.
+# ============================================================================
+function Publish-ToGitHub {
+    $git = Get-Command git -ErrorAction SilentlyContinue
+    if (-not $git) { Write-Host "  [auto-publicar] git no disponible; se omite." ; return }
+    Push-Location $logDir
+    try {
+        # mantener index.html (el que sirve GitHub Pages) en sintonia
+        Copy-Item -Path (Join-Path $logDir "panel_evidencia.html") `
+                  -Destination (Join-Path $logDir "index.html") -Force
+        git add panel_evidencia.html index.html evidencia_velocidad.csv 2>$null
+        if (-not (git diff --cached --quiet 2>$null)) {
+            git commit -m "auto: registro $ts + evidencia" -q 2>$null
+        }
+        git push origin main 2>&1 | Out-Null
+        Write-Host "  [auto-publicar] sitio actualizado: https://misaelpintado14-gif.github.io/evidencia-red/"
+    } catch {
+        Write-Host "  [auto-publicar] fallo esta vez (la evidencia sigue local): $($_.Exception.Message)"
+    } finally {
+        Pop-Location
+    }
+}
+
 $routerMs = Average-Latency "192.168.0.1"   # tu red local: debe ser ~0-1 ms
 $ispMs    = Average-Latency "192.168.5.32"   # el gateway del ISP (la "pierna de afuera")
 $down     = Measure-DownloadMbps 50000000     # 50 MB de bajada
@@ -68,6 +138,13 @@ try {
         python -I $panelGen 2>$null
     }
 } catch {}
+
+# AUTOCUIDADO: si la medicion cae, no se queda mirando - lo soluciona.
+# DNS primero (la lentitud mas comun); solo renueva IP si no hay bajada.
+Invoke-AutoCare $down
+
+# PUBLICACION AUTOMATICA: el sitio vivo se actualiza solo con lo nuevo.
+Publish-ToGitHub
 
 Write-Host ""
 Write-Host "  ========= REGISTRADO A LAS $ts ========="
