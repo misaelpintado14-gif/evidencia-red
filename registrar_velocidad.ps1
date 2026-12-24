@@ -183,6 +183,109 @@ function Publish-ToGitHub {
     }
 }
 
+# ============================================================================
+# RESPALDO LOCAL: cada ciclo guarda una copia de la evidencia en respaldo/
+# y encadena un hash (como una cadena: si alguien borra o altera un registro,
+# la cadena lo delata). Siempre local, sin depender de ningun sitio.
+# ============================================================================
+function Write-BackupSnapshot {
+    try {
+        $bkDir = Join-Path $logDir "respaldo"
+        if (-not (Test-Path $bkDir)) { New-Item -ItemType Directory $bkDir -Force | Out-Null }
+        $copy = Join-Path $bkDir "evidencia_ultima.csv"
+        Copy-Item $logFile $copy -Force
+        $chain = Join-Path $bkDir "cadena_respaldo.log"
+        $hex = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($copy))).ToLower() -replace "-", ""
+        $prev = "GENESIS"
+        if (Test-Path $chain) {
+            $tail = Get-Content $chain -Tail 1
+            if ($tail -match 'encadena=(\S+)') { $prev = $Matches[1] }
+        }
+        $enc = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($prev + $hex))).ToLower() -replace "-", ""
+        Add-Content $chain ("$ts | archivo=$hex | encadena=$enc") -Encoding utf8
+        Write-Host "  [respaldo-local] copia + cadena de hashes guardada en respaldo\"
+    } catch {
+        Write-Host "  [respaldo-local] no se pudo guardar el snapshot: $($_.Exception.Message)"
+    }
+}
+
+# ============================================================================
+# RESPALDO EN SEGUNDO SITIO -> Netlify (independiente de tu cuenta de GitHub).
+# Si el sitio de GitHub cae o lo quitan, el segundo sitio sigue vivo.
+# El token/site van en variables de entorno de usuario (setx, cifradas con
+# DPAPI, nunca en archivos del repo). Si no estan, el paso se omite y la
+# corrida no falla: la evidencia sigue local + GitHub.
+# ============================================================================
+function Publish-NetlifyBackup {
+    $tok  = $env:NETLIFY_TOKEN
+    $site = $env:NETLIFY_SITE
+    if (-not $tok -or -not $site) {
+        Write-Host "  [respaldo-net] sin NETLIFY_TOKEN/NETLIFY_SITE en el entorno; se omite (la evidencia sigue local + GitHub)."
+        return
+    }
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "SilentlyContinue"
+    $zip = Join-Path $env:TEMP ("netlify_" + [guid]::NewGuid().ToString("n") + ".zip")
+    try {
+        # armar el paquete: panel como portada + el CSV crudo (la prueba real)
+        $stage = Split-Path $zip
+        $stageDir = Join-Path $stage ("pkg_" + [guid]::NewGuid().ToString("n"))
+        New-Item -ItemType Directory $stageDir -Force | Out-Null
+        $idx = Join-Path $logDir "index.html"
+        if (-not (Test-Path $idx)) { $idx = Join-Path $logDir "panel_evidencia.html" }
+        Copy-Item $idx (Join-Path $stageDir "index.html") -Force
+        Copy-Item $logFile (Join-Path $stageDir "evidencia_velocidad.csv")
+        if (Test-Path $zip) { Remove-Item $zip }
+        Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zip
+        Remove-Item $stageDir -Recurse -Force
+
+        $url = "https://api.netlify.com/api/v1/sites/$site/deploys"
+        $req = [System.Net.HttpWebRequest]::Create($url)
+        $req.Method = "POST"
+        $req.Headers.Add("Authorization", "Bearer $tok")
+        $req.ContentType = "application/zip"
+        $fs = [IO.File]::OpenRead($zip)
+        $st = $req.GetRequestStream()
+        $fs.CopyTo($st); $st.Close(); $fs.Close()
+        $resp = $req.GetResponse()
+        $body = [System.Text.Encoding]::UTF8.GetString((New-Object System.IO.StreamReader($resp.GetResponseStream())).ReadToEnd())
+        $resp.Close()
+        $obj = $body | ConvertFrom-Json
+        Write-Host "  [respaldo-net] segundo sitio actualizado: https://$($obj.ssl_url) (o https://$site.netlify.app/)"
+    }
+    catch [System.Net.WebException] {
+        $code = [int]$_.Exception.Response.StatusCode
+        if ($code -eq 404 -and ($tok -notlike "site_*")) {
+            # el sitio todavia no existe: se crea solo una vez con la API.
+            try {
+                $create = [System.Net.HttpWebRequest]::Create("https://api.netlify.com/api/v1/sites")
+                $create.Method = "POST"; $create.Headers.Add("Authorization", "Bearer $tok")
+                $create.ContentType = "application/json"
+                $payload = [System.Text.Encoding]::UTF8.GetBytes("{""name"":""$($site -replace '-.*$','')""}")
+                $cs = $create.GetRequestStream(); $cs.Write($payload, 0, $payload.Length); $cs.Close()
+                $cr = $create.GetResponse()
+                $cbody = [System.Text.Encoding]::UTF8.GetString((New-Object System.IO.StreamReader($cr.GetResponseStream())).ReadToEnd())
+                $cr.Close()
+                $real = ($cbody | ConvertFrom-Json).id
+                $env:NETLIFY_SITE = $real
+                setx NETLIFY_SITE $real *> $null
+                Write-Host "  [respaldo-net] sitio creado: $real. Reintentando el despliegue..."
+                $env:NETLIFY_TOKEN = $tok
+                & $function:Publish-NetlifyBackup
+                return
+            } catch {}
+        }
+        Write-Host "  [respaldo-net] fallo esta vez ($code o $($_.Exception.Message)); la evidencia sigue local + GitHub."
+    }
+    catch {
+        Write-Host "  [respaldo-net] fallo esta vez (la evidencia sigue local + GitHub): $($_.Exception.Message)"
+    }
+    finally {
+        $ErrorActionPreference = $prevEap
+        if (Test-Path $zip) { Remove-Item $zip -ErrorAction SilentlyContinue }
+    }
+}
+
 $routerMs = Average-Latency "192.168.0.1"   # tu red local: debe ser ~0-1 ms
 $ispMs    = Average-Latency "192.168.5.32"   # el gateway del ISP (la "pierna de afuera")
 $down     = Measure-DownloadMbps 50000000     # 50 MB de bajada
@@ -211,8 +314,14 @@ Invoke-AutoCare $down
 # ROUTER-TUNE: la pierna local del Tenda se mantiene optima sola cada ciclo.
 Invoke-RouterTune
 
+# RESPALDO LOCAL: la evidencia siempre queda en tu PC, copia + cadena de hashes.
+Write-BackupSnapshot
+
 # PUBLICACION AUTOMATICA: el sitio vivo se actualiza solo con lo nuevo.
 Publish-ToGitHub
+
+# SEGUNDO SITIO (respaldo vivo): independiente de tu cuenta de GitHub.
+Publish-NetlifyBackup
 
 Write-Host ""
 Write-Host "  ========= REGISTRADO A LAS $ts ========="
