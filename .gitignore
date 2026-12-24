@@ -8,3 +8,6 @@ _tenda_status.json
 cuidado_red.log
 _win_tune_result.txt
 *.pyc
+_probe_*.py
+_fetch_router_ui.py
+_router_*

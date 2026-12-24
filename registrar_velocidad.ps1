@@ -93,6 +93,45 @@ function Invoke-AutoCare([double]$down) {
 }
 
 # ============================================================================
+# AJUSTE DEL ROUTER: si la pierna local del Tenda no esta optima
+# (antijam apagado, 40 MHz en zona congestionada, etc.), lo corrige solo con
+# tenda_tune.py autotune. El WiFi solo se corta unos segundos cuando hay un
+# cambio real; si ya esta bien, no toca nada.
+# El password del router viaja en la variable de entorno de usuario
+# TENDA_PASSWORD (guardada con `setx`, cifrada con DPAPI en HKCU\Environment).
+# La tarea programada la hereda en cada sesion. Nunca va en un archivo del
+# repo. Si no esta disponible, el paso se omite y la corrida no falla.
+# ============================================================================
+function Invoke-RouterTune {
+    $tune    = Join-Path $logDir "tenda_tune.py"
+    $careLog = Join-Path $logDir "cuidado_red.log"
+    if (-not (Test-Path $tune)) { return }
+    $pw = $env:TENDA_PASSWORD
+    if (-not $pw) {
+        Write-Host "  [router-tune] sin TENDA_PASSWORD en el entorno; se omite (la evidencia no se afecta)."
+        return
+    }
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $raw = & python -I $tune autotune 2>&1 | Out-String
+        $ok  = ($LASTEXITCODE -eq 0)
+        $lines = @($raw -split "`r?`n" | Where-Object { $_.Trim() })
+        $stamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+        Add-Content $careLog ("[$stamp] [router-tune] " + ($lines -join " | ")) -Encoding utf8
+        if ($ok) {
+            $body = $lines -join "`n  [router-tune] "
+            Write-Host "  [router-tune] $body"
+        } else {
+            Write-Host "  [router-tune] fallo esta vez (no afecta la medicion ni la publicacion)."
+        }
+    }
+    finally {
+        $ErrorActionPreference = $prevEap
+    }
+}
+
+# ============================================================================
 # PUBLICACION AUTOMATICA -> GitHub Pages (el sitio se actualiza solo)
 # Sube el panel + la evidencia; si git no esta o la conexion cae, la corrida
 # no falla por eso: la evidencia queda guardada local y se sube en la proxima.
@@ -155,6 +194,9 @@ try {
 # AUTOCUIDADO: si la medicion cae, no se queda mirando - lo soluciona.
 # DNS primero (la lentitud mas comun); solo renueva IP si no hay bajada.
 Invoke-AutoCare $down
+
+# ROUTER-TUNE: la pierna local del Tenda se mantiene optima sola cada ciclo.
+Invoke-RouterTune
 
 # PUBLICACION AUTOMATICA: el sitio vivo se actualiza solo con lo nuevo.
 Publish-ToGitHub
