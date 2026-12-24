@@ -106,6 +106,11 @@ function Invoke-RouterTune {
     $tune    = Join-Path $logDir "tenda_tune.py"
     $careLog = Join-Path $logDir "cuidado_red.log"
     if (-not (Test-Path $tune)) { return }
+    $py = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $py) {
+        Write-Host "  [router-tune] python no disponible; se omite (la evidencia no se afecta)."
+        return
+    }
     $pw = $env:TENDA_PASSWORD
     if (-not $pw) {
         Write-Host "  [router-tune] sin TENDA_PASSWORD en el entorno; se omite (la evidencia no se afecta)."
@@ -114,7 +119,7 @@ function Invoke-RouterTune {
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
-        $raw = & python -I $tune autotune 2>&1 | Out-String
+        $raw = & $py.Source -I $tune autotune 2>&1 | Out-String
         $ok  = ($LASTEXITCODE -eq 0)
         $lines = @($raw -split "`r?`n" | Where-Object { $_.Trim() })
         $stamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
@@ -125,6 +130,14 @@ function Invoke-RouterTune {
         } else {
             Write-Host "  [router-tune] fallo esta vez (no afecta la medicion ni la publicacion)."
         }
+    }
+    catch {
+        # El tune nunca puede tumbar el ciclo: el fallo se registra y se sigue.
+        $stamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+        try {
+            Add-Content $careLog ("[$stamp] [router-tune] fallo inesperado: " + $_.Exception.Message) -Encoding utf8
+        } catch {}
+        Write-Host "  [router-tune] fallo inesperado (no afecta la medicion ni la publicacion): $($_.Exception.Message)"
     }
     finally {
         $ErrorActionPreference = $prevEap
