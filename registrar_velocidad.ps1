@@ -161,7 +161,7 @@ function Publish-ToGitHub {
         # mantener index.html (el que sirve GitHub Pages) en sintonia con el panel
         Copy-Item -Path (Join-Path $logDir "panel_evidencia.html") `
                   -Destination (Join-Path $logDir "index.html") -Force
-        git add panel_evidencia.html index.html evidencia_velocidad.csv
+        git add panel_evidencia.html index.html evidencia_velocidad.csv respaldo/
         # solo se hace commit si hay cambios reales (git --quiet: exit 1 = hay diff)
         git diff --cached --quiet
         if ($LASTEXITCODE -ne 0) {
