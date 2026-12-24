@@ -101,19 +101,32 @@ function Publish-ToGitHub {
     $git = Get-Command git -ErrorAction SilentlyContinue
     if (-not $git) { Write-Host "  [auto-publicar] git no disponible; se omite." ; return }
     Push-Location $logDir
+    # git (ejecutable nativo) manda banners a stderr; bajo EAP=Stop eso lanzaria
+    # error aunque el push sea exitoso. Bajamos a SilentlyContinue y leemos $LASTEXITCODE.
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "SilentlyContinue"
     try {
-        # mantener index.html (el que sirve GitHub Pages) en sintonia
+        # mantener index.html (el que sirve GitHub Pages) en sintonia con el panel
         Copy-Item -Path (Join-Path $logDir "panel_evidencia.html") `
                   -Destination (Join-Path $logDir "index.html") -Force
-        git add panel_evidencia.html index.html evidencia_velocidad.csv 2>$null
-        if (-not (git diff --cached --quiet 2>$null)) {
-            git commit -m "auto: registro $ts + evidencia" -q 2>$null
+        git add panel_evidencia.html index.html evidencia_velocidad.csv
+        # solo se hace commit si hay cambios reales (git --quiet: exit 1 = hay diff)
+        git diff --cached --quiet
+        if ($LASTEXITCODE -ne 0) {
+            git commit -m "auto: registro $ts + evidencia" -q
+            git push origin main 2>&1 | Out-Null
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host "  [auto-publicar] sitio actualizado: https://misaelpintado14-gif.github.io/evidencia-red/"
+            } else {
+                Write-Host "  [auto-publicar] el push fallo esta vez (la evidencia sigue local, se subira en la proxima)."
+            }
+        } else {
+            Write-Host "  [auto-publicar] sin cambios nuevos; el sitio ya esta al dia."
         }
-        git push origin main 2>&1 | Out-Null
-        Write-Host "  [auto-publicar] sitio actualizado: https://misaelpintado14-gif.github.io/evidencia-red/"
     } catch {
         Write-Host "  [auto-publicar] fallo esta vez (la evidencia sigue local): $($_.Exception.Message)"
     } finally {
+        $ErrorActionPreference = $prevEap
         Pop-Location
     }
 }
