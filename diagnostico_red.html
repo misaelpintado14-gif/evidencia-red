@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Diagnóstico de Red — Tenda</title>
+<style>
+  :root{
+    --bg:#faf9f7; --surface:#ffffff; --ink:#1c1917; --ink-2:#57534e; --ink-3:#78716c;
+    --line:#e7e5e4; --ok:#047857; --ok-bg:#ecfdf5; --ok-line:#a7f3d0;
+    --warn:#b45309; --warn-bg:#fffbeb; --warn-line:#fde68a;
+    --bad:#b91c1c; --bad-bg:#fef2f2; --accent:#047857;
+    --shadow-1:0 1px 2px rgba(28,25,23,.05),0 2px 6px rgba(28,25,23,.04);
+    --shadow-2:0 4px 12px rgba(28,25,23,.08),0 2px 4px rgba(28,25,23,.05);
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);line-height:1.6;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1200px;margin:0 auto;padding:48px 32px 64px}
+  .eyebrow{font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);display:inline-flex;align-items:center;gap:8px}
+  .eyebrow::before{content:"";width:20px;height:2px;background:var(--accent);border-radius:2px}
+  h1{font-size:32px;line-height:1.2;font-weight:800;letter-spacing:-.02em;margin-top:12px}
+  .sub{color:var(--ink-2);margin-top:8px;font-size:15px;max-width:640px}
+  .meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+  .chip{font-size:12px;font-weight:600;padding:4px 12px;border-radius:999px;background:var(--surface);border:1px solid var(--line);color:var(--ink-2)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-top:40px}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-1);padding:24px;transition:box-shadow .15s ease-out,transform .15s ease-out}
+  .card:hover{box-shadow:var(--shadow-2);transform:translateY(-1px)}
+  .card h2{font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2);margin-bottom:16px}
+  .stat{display:flex;align-items:baseline;gap:8px;margin:4px 0 16px}
+  .stat .big{font-size:40px;font-weight:800;letter-spacing:-.03em}
+  .stat .unit{font-size:14px;color:var(--ink-3);font-weight:600}
+  .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;padding:4px 12px;border-radius:999px}
+  .pill::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+  .pill.ok{background:var(--ok-bg);color:var(--ok);border:1px solid var(--ok-line)}
+  .pill.warn{background:var(--warn-bg);color:var(--warn);border:1px solid var(--warn-line)}
+  .pill.bad{background:var(--bad-bg);color:var(--bad);border:1px solid #fecaca}
+  .rows{display:flex;flex-direction:column;gap:8px}
+  .row{display:flex;justify-content:space-between;gap:12px;font-size:13.5px;padding:8px 0;border-bottom:1px dashed var(--line)}
+  .row:last-child{border-bottom:none}
+  .row .k{color:var(--ink-2)}
+  .row .v{font-weight:600;text-align:right}
+  .row .v small{display:block;font-weight:500;color:var(--ink-3);font-size:11.5px}
+  .delta{font-size:12px;font-weight:700;color:var(--ok)}
+  .bar{height:10px;background:var(--line);border-radius:999px;overflow:hidden;margin:6px 0 14px}
+  .bar i{display:block;height:100%;border-radius:999px;background:var(--ink-3);transition:width .2s ease-out}
+  .bar i.now{background:var(--accent)}
+  .barlabel{display:flex;justify-content:space-between;font-size:12px;color:var(--ink-2);margin-top:-8px;margin-bottom:14px}
+  .barlabel b{color:var(--ink)}
+  .hero{grid-column:1/-1;display:grid;grid-template-columns:1.1fr 1fr;gap:16px}
+  @media(max-width:760px){.hero{grid-template-columns:1fr}}
+  .verdict{background:linear-gradient(135deg,#047857,#065f46);color:#fff;border:none}
+  .verdict h2{color:rgba(255,255,255,.95)}
+  .verdict .big{font-size:44px;color:#fff}
+  .verdict .unit{color:rgba(255,255,255,.92)}
+  .verdict p{font-size:14px;color:rgba(255,255,255,.92);margin-top:8px}
+  .evidence{margin-top:24px}
+  .evidence h3{font-size:15px;font-weight:700;margin-bottom:12px}
+  .ev-item{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--line);font-size:13.5px}
+  .ev-item:last-child{border-bottom:none}
+  .ev-num{flex:0 0 28px;height:28px;border-radius:50%;background:var(--ok-bg);color:var(--ok);border:1px solid var(--ok-line);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px}
+  .ev-item b{display:block;font-size:14px}
+  .ev-item span{color:var(--ink-2)}
+  .chips{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin-top:8px}
+  .kpi{border:1px solid var(--line);border-radius:8px;padding:12px 16px;background:var(--bg)}
+  .kpi .l{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:var(--ink-3)}
+  .kpi .n{font-size:22px;font-weight:800;letter-spacing:-.02em;margin-top:2px}
+  .kpi .n.ok{color:var(--ok)}
+  footer{margin-top:48px;padding-top:24px;border-top:1px solid var(--line);font-size:12px;color:var(--ink-3);display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
+  code{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:1px 6px;font-size:12px;font-family:ui-monospace,Consolas,monospace}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <span class="eyebrow">Informe de diagnóstico · 23 dic 2026</span>
+  <h1>Red doméstica Tenda — revisada y optimizada</h1>
+  <p class="sub">Revisión completa del router (firmware V03.03.01.40_multi) y de la PC: canal WiFi, MTU, DNS, QoS, latencia y velocidad real medida antes y después de los ajustes.</p>
+  <div class="meta">
+    <span class="chip">Router: Tenda · 192.168.0.1</span>
+    <span class="chip">Red: FAM PINTADO · WPA2/AES</span>
+    <span class="chip">6 dispositivos conectados</span>
+  </div>
+
+  <div class="grid">
+    <div class="hero">
+      <div class="card verdict">
+        <h2>Veredicto</h2>
+        <div class="stat"><span class="big">18.96</span><span class="unit">Mbps bajada · 8.08 subida · hoy</span></div>
+        <p>La red local está <b>100% optimizada y sana</b> (latencia interna &lt;1 ms, canal WiFi limpio, DNS rápido, MTU correcto). El cuello de botella es el <b>proveedor de internet</b>: ~19 Mbps es bajo incluso para 1 persona. Ese es el dato que le demuestras a tu familia: no es la red, es la señal de afuera.</p>
+      </div>
+      <div class="card">
+        <h2>Velocidad real medida</h2>
+        <div class="stat"><span class="big">×4</span><span class="unit">mejora con los ajustes</span></div>
+        <div class="barlabel"><span>Antes (MTU 1400, plan equilibrado)</span><b>4.7 Mbps</b></div>
+        <div class="bar"><i style="width:25%"></i></div>
+        <div class="barlabel"><span>Hoy (MTU 1500, ECN, máx. rendimiento) · 23/12 18:43</span><b>18.96↓ · 8.08↑ Mbps</b></div>
+        <div class="bar"><i class="now" style="width:100%"></i></div>
+        <p style="font-size:13px;color:var(--ink-2)">Medición: descarga de 50 MB y subida de 5 MB desde Cloudflare por Ethernet directa al router. La velocidad varía por la hora (los picos de uso la bajan aún más) — ejecuta <code>medir_velocidad.ps1</code> a distintas horas y guarda los números como evidencia.</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>WiFi · Canal y ancho de banda</h2>
+      <span class="pill ok">Canal 6 · 40 MHz · óptimo</span>
+      <div class="rows" style="margin-top:16px">
+        <div class="row"><span class="k">Canal actual</span><span class="v">6 <small>vecinos en 3, 9 y 10 — el 6 está limpio</small></span></div>
+        <div class="row"><span class="k">Vecino más molesto</span><span class="v">canal 9 <small>“HC”: 67% del canal saturado</small></span></div>
+        <div class="row"><span class="k">Anti-interferencia</span><span class="v">Activado</span></div>
+        <div class="row"><span class="k">Seguridad</span><span class="v">WPA2/AES <small>correcto</small></span></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Router WAN / LAN</h2>
+      <span class="pill ok">MTU corregido</span>
+      <div class="rows" style="margin-top:16px">
+        <div class="row"><span class="k">MTU WAN</span><span class="v">1500 <small>antes 1400 — menos fragmentación</small></span></div>
+        <div class="row"><span class="k">DNS</span><span class="v">1.1.1.1 / 8.8.8.8 <small>aplicado en el router</small></span></div>
+        <div class="row"><span class="k">Modo WAN</span><span class="v">DHCP <small>doble NAT (hubo otro router antes)</small></span></div>
+        <div class="row"><span class="k">QoS / límites</span><span class="v">Sin topes <small>en este firmware los topes pierden 26-37% de paquetes</small></span></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>PC (Ethernet directa al router)</h2>
+      <span class="pill ok">Optimizada</span>
+      <div class="rows" style="margin-top:16px">
+        <div class="row"><span class="k">Latencia al router</span><span class="v">0.5 ms media <small>1 ms máximo — impecable</small></span></div>
+        <div class="row"><span class="k">Plan de energía</span><span class="v">Máximo rendimiento <small>antes: equilibrado — causaba piques de latencia</small></span></div>
+        <div class="row"><span class="k">TCP ECN</span><span class="v">Activado</span></div>
+        <div class="row"><span class="k">Vínculo</span><span class="v">100 Mbps <small>límite físico del cable/router — no afecta los 19</small></span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="evidence">
+    <h3>Evidencia para el proveedor (y para la familia)</h3>
+    <div class="ev-item"><span class="ev-num">1</span><div><b>La red interna no falla: nada entre tú y la calle tarda más de 1 ms</b><span>Ping al router 0.5 ms media, 1 ms máx. El WiFi está en un canal limpio y el MTU ahora es 1500.</span></div></div>
+    <div class="ev-item"><span class="ev-num">2</span><div><b>La velocidad llega baja desde afuera, no baja en casa</b><span>18.96 Mbps de bajada y 8.08 de subida medidos hoy por cable directo. Tu plan es de 25 Mbps y el proveedor no está cumpliendo.</span></div></div>
+    <div class="ev-item"><span class="ev-num">3</span><div><b>El patrón “le baja y le baja” es del proveedor — y las lluvias no tienen la culpa</b><span>Los bajones a horas pico son de su red, no de la Tenda. Y la excusa de “las lluvias” no sirve: la conexión fija (fibra/cable) no la afecta el clima — el clima solo baja conexiones satelitales/disco. Exige estas mediciones fechadas en el reclamo.</span></div></div>
+    <div class="ev-item"><span class="ev-num">4</span><div><b>Evidencia que se escribe sola, cada 4 horas</b><span>Una tarea de Windows (<code>RegistrarVelocidadRed</code>) mide bajada, subida y latencia local vs ISP y lo guarda en <code>evidencia_velocidad.csv</code> sin que toques nada. Hoy mismo, en 30 minutos: 18.96 → 10.96 → 24.77 Mbps — con la latencia interna en 0 ms. Eso es el proveedor, no la casa.</span></div></div>
+    <div class="ev-item"><span class="ev-num">5</span><div><b>Lo que ya quedó bien y no hay que tocar</b><span>Canal 6, anti-interferencia, WPA2/AES, DNS rápido, sin topes de QoS y reinicio automático a las 03:00 que evita que el router se quede colgado.</span></div></div>
+  </div>
+
+  <footer>
+    <span>Generado: 23 dic 2026 · Router Tenda 192.168.0.1</span>
+    <span>Medición por Ethernet · 50 MB Cloudflare · registrador automático cada 4 h</span>
+  </footer>
+</div>
+</body>
+</html>

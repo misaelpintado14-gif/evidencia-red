@@ -1,0 +1,8 @@
+# No se sube nada que contenga secretos o sea solo temporal
+__pycache__/
+.impeccable/
+.claude/
+_inspector_log.txt
+_temp_check.txt
+_tenda_status.json
+*.pyc
